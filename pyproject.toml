@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]  # 77: SPDX license expression (PEP 639)
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-aula-f75-mqtt"
+version = "0.1.0"
+description = "Expose AULA F75 keyboard lighting, settings and battery to Home Assistant over MQTT"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["open-aula-f75-api>=0.1", "paho-mqtt>=2"]  # 2: CallbackAPIVersion
+classifiers = ["Programming Language :: Python :: 3"]
+
+[project.scripts]
+open-aula-f75-mqtt = "open_aula_f75_mqtt.bridge:main"
+
+[project.urls]
+Repository = "https://github.com/VoidElle/open-aula-f75-mqtt"
+
+[tool.setuptools]
+packages = ["open_aula_f75_mqtt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
