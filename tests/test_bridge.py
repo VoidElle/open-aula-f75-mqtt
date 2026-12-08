@@ -21,6 +21,12 @@ class FakeKeyboard:
         effects = {code: aula.EffectSettings(5, 2, 7) for code in aula.EFFECTS if code not in (0, 277)}
         return aula.Settings(True, 1000, False, self.effect, False, 600, effects)
 
+    def color(self):
+        return (1, 2, 3) if self.effect == 1 else None
+
+    def get_effect_color(self, effect):
+        return (1, 2, 3)
+
     def __getattr__(self, name):
         if not name.startswith("set_"):
             raise AttributeError(name)
@@ -41,12 +47,15 @@ def test_discovery_topics_and_commands():
     assert effect["command_topic"] == "aula_f75/light_effect/set"
     assert effect["options"] == list(aula.EFFECTS.values())
     assert len({c["unique_id"] for c in configs.values()}) == len(configs)
+    light = configs["homeassistant/light/aula_f75/light/config"]
+    assert (light["schema"], light["state_topic"], light["brightness_scale"]) == ("json", "aula_f75/light/state", 9)
 
 
 def test_read_state():
     kb = FakeKeyboard()
     assert read_state(kb, full=False) == {"connection": "USB", "battery": 80, "cable": "ON", "light_effect": "rainbow",
-                                          "polling_rate": "1000", "mac_mode": "ON", "low_latency": "OFF"}
+                                          "polling_rate": "1000", "mac_mode": "ON", "low_latency": "OFF",
+                                          "light": {"state": "OFF"}}
     full = read_state(kb, full=True)
     assert (full["win_lock"], full["sleep_timer"], full["brightness"], full["speed"]) == ("OFF", "10 min", 5, 2)
     kb.effect = 277  # custom: no brightness or speed
@@ -66,3 +75,27 @@ def test_apply():
         with pytest.raises((ValueError, KeyError)):
             apply(kb, key, payload)
     assert len(kb.calls) == 5  # nothing written for a rejected payload
+
+
+def test_light_state():
+    kb = FakeKeyboard()
+    assert read_state(kb, full=True)["light"] == {"state": "OFF"}
+    assert read_state(kb, full=False)["light"] == {"state": "OFF"}  # another effect: off without the full read
+    kb.effect = 1
+    assert read_state(kb, full=True)["light"] == {"state": "ON", "color_mode": "rgb",
+                                                  "color": {"r": 1, "g": 2, "b": 3}, "brightness": 5}
+    assert "light" not in read_state(kb, full=False)  # "always on" without the settings block: keep the last state
+
+
+def test_apply_light():
+    kb = FakeKeyboard()
+    on = apply(kb, "light", '{"state": "ON", "color": {"r": 255, "g": 0, "b": 0}, "brightness": 7}')
+    assert on == {"light": {"state": "ON", "color_mode": "rgb", "color": {"r": 255, "g": 0, "b": 0}, "brightness": 7},
+                  "light_effect": "always on"}
+    apply(kb, "light", '{"state": "ON"}')  # on alone: the last color, brightness unchanged
+    assert apply(kb, "light", '{"state": "OFF"}') == {"light": {"state": "OFF"}, "light_effect": "off"}
+    assert kb.calls == [("set_color", (255, 0, 0), 7), ("set_color", (1, 2, 3), None), ("set_light_effect", 0)]
+    for payload in ["not json", '"ON"', '{"state": "DIM"}', '{"state": "ON", "color": {"r": 1}}']:
+        with pytest.raises((ValueError, KeyError)):
+            apply(kb, "light", payload)
+    assert len(kb.calls) == 3

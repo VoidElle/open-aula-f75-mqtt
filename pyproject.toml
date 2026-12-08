@@ -9,7 +9,7 @@ description = "Expose AULA F75 keyboard lighting, settings and battery to Home A
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["open-aula-f75-api>=0.1", "paho-mqtt>=2"]  # 2: CallbackAPIVersion
+dependencies = ["open-aula-f75-api>=0.2", "paho-mqtt>=2"]  # 0.2: set_color(), AulaError on open; 2: CallbackAPIVersion
 classifiers = ["Programming Language :: Python :: 3"]
 
 [project.scripts]

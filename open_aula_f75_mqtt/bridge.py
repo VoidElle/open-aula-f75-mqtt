@@ -63,7 +63,28 @@ def discovery(node_id: str, base: str) -> dict[str, str]:
         if component not in ("sensor", "binary_sensor"):
             config["command_topic"] = f"{base}/{key}/set"
         configs[f"homeassistant/{component}/{node_id}/{key}/config"] = json.dumps(config)
+    # The JSON schema turns on with a color and a brightness in one command, so one set_color() call; it reads its
+    # state as a whole JSON object, without a template, so it has its own state topic.
+    configs[f"homeassistant/light/{node_id}/light/config"] = json.dumps({
+        "name": "Light",
+        "unique_id": f"{node_id}_light",
+        "schema": "json",
+        "state_topic": f"{base}/light/state",
+        "command_topic": f"{base}/light/set",
+        "availability_topic": f"{base}/availability",
+        "supported_color_modes": ["rgb"],
+        "brightness": True,
+        "brightness_scale": max(aula.BRIGHTNESS_LEVELS),
+        "device": device,
+    })
     return configs
+
+
+def light_state(rgb: aula.Rgb | None, brightness: int | None = None) -> dict:
+    """The light entity's JSON state: on while the keyboard shows one color (set_color()), off otherwise."""
+    if rgb is None:
+        return {"state": "OFF"}
+    return {"state": "ON", "color_mode": "rgb", "color": dict(zip("rgb", rgb, strict=True)), "brightness": brightness}
 
 
 def read_state(kb, full: bool) -> dict:
@@ -86,7 +107,10 @@ def read_state(kb, full: bool) -> dict:
             sleep_timer=None if s.sleep_timer is None else sleep_label(s.sleep_timer),
             brightness=effect and effect.brightness,
             speed=effect and effect.speed,
+            light=light_state(kb.color(), s.effects[1].brightness),
         )
+    elif i["light_effect"] != 1:
+        state["light"] = light_state(None)  # without the settings block, "always on" keeps the last light state
     return state
 
 
@@ -111,6 +135,18 @@ def apply(kb, key: str, payload: str) -> dict:
         level = int(float(payload))  # Home Assistant sends numbers as "5" or "5.0"
         getattr(kb, f"set_effect_{key}")(kb.info()["light_effect"], level)
         return {key: level}
+    if key == "light":
+        command = json.loads(payload)  # JSONDecodeError is a ValueError
+        if not isinstance(command, dict) or command.get("state") not in ("ON", "OFF"):
+            raise ValueError("expected a JSON object with state ON or OFF")
+        if command["state"] == "OFF":
+            kb.set_light_effect(0)
+            return {"light": light_state(None), "light_effect": aula.EFFECTS[0]}
+        color = command.get("color")
+        rgb = (color["r"], color["g"], color["b"]) if color else kb.get_effect_color(1)  # on alone: last color
+        brightness = command.get("brightness")
+        kb.set_color(rgb, brightness)
+        return {"light": light_state(tuple(rgb), brightness), "light_effect": aula.EFFECTS[1]}
     raise KeyError(key)
 
 
@@ -120,8 +156,14 @@ def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: f
     full = kb.name != "Bluetooth"  # a Bluetooth read of the settings block takes seconds to minutes: read it once
     state = read_state(kb, full=True)
     log.info("keyboard connected over %s", kb.name)
-    while True:
+
+    def publish():
         client.publish(f"{base}/state", json.dumps(state), retain=True)
+        if "light" in state:
+            client.publish(f"{base}/light/state", json.dumps(state["light"]), retain=True)
+
+    while True:
+        publish()
         client.publish(f"{base}/availability", "online", retain=True)  # again after a broker reconnect
         deadline = time.monotonic() + interval
         while (left := deadline - time.monotonic()) > 0:
@@ -136,7 +178,7 @@ def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: f
                 continue
             if full:
                 state.update(read_state(kb, full=True))  # a new effect brings its own brightness and speed
-            client.publish(f"{base}/state", json.dumps(state), retain=True)
+            publish()
         state.update(read_state(kb, full))
 
 
@@ -187,7 +229,7 @@ def main() -> None:
             try:
                 with aula.connect() as kb:
                     serve(kb, client, commands, base, args.interval)
-            except (aula.AulaError, OSError) as e:  # OSError: connect() lets hidapi open failures through
+            except aula.AulaError as e:
                 log.info("keyboard unavailable (%s), retrying in %d s", e, RETRY_SECONDS)
                 client.publish(f"{base}/availability", "offline", retain=True)
                 time.sleep(RETRY_SECONDS)

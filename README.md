@@ -12,6 +12,7 @@ A small service that runs on the computer the keyboard is connected to (USB, 2.4
 | Battery | sensor | % |
 | Connection | sensor | `USB`, `2.4G` or `Bluetooth` |
 | USB cable | binary sensor | plugged in or not |
+| Light | light | the whole keyboard in one color (RGB and brightness 1–9): on is the "always on" effect with its own color, off is the off effect; any other effect shows as off. On without a color uses the last one |
 | Light effect | select | the 14 effects, off and custom (per key) |
 | Effect brightness, Effect speed | number | of the current effect (0–9, 1–4); empty for off and custom |
 | Polling rate | select | 250, 500, 1000 Hz |
@@ -49,7 +50,7 @@ open-aula-f75-mqtt
 | `--interval` | | `60` seconds |
 | `-v` | | debug logging |
 
-Topics: `<node-id>/state` (JSON, retained), `<node-id>/availability` (`online`/`offline`, retained, also the MQTT will), `<node-id>/<entity>/set` for commands, and the discovery configs under `homeassistant/`.
+Topics: `<node-id>/state` (JSON, retained), `<node-id>/availability` (`online`/`offline`, retained, also the MQTT will), `<node-id>/light/state` (the light's JSON state), `<node-id>/<entity>/set` for commands, and the discovery configs under `homeassistant/`.
 
 ## Limitations
 
