@@ -143,7 +143,12 @@ def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: f
 def main() -> None:
     p = argparse.ArgumentParser(prog="open-aula-f75-mqtt", description="AULA F75 to Home Assistant over MQTT")
     p.add_argument("--host", default=os.environ.get("MQTT_HOST", "localhost"), help="MQTT broker (env MQTT_HOST)")
-    p.add_argument("--port", type=int, default=int(os.environ.get("MQTT_PORT", "1883")), help="env MQTT_PORT")
+    p.add_argument("--port", type=int, default=os.environ.get("MQTT_PORT"), help="env MQTT_PORT; 1883, 8883 with TLS")
+    p.add_argument("--tls", action="store_true", default=os.environ.get("MQTT_TLS", "").lower() in ("1", "true", "yes"),
+                   help="connect with TLS, verifying the broker against the system CAs (env MQTT_TLS=1)")
+    p.add_argument("--ca-file", default=os.environ.get("MQTT_CA_FILE"),
+                   help="CA certificate that signed the broker's certificate, for a self-signed broker; implies --tls "
+                        "(env MQTT_CA_FILE)")
     p.add_argument("--username", default=os.environ.get("MQTT_USERNAME"), help="env MQTT_USERNAME")
     p.add_argument("--node-id", default="aula_f75", help="device id in Home Assistant and base topic")
     p.add_argument("--interval", type=float, default=60, help="seconds between state reads")
@@ -151,11 +156,15 @@ def main() -> None:
     args = p.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(message)s")
     base = args.node_id
+    tls = args.tls or args.ca_file is not None
+    port = args.port or (8883 if tls else 1883)
 
     commands: queue.Queue = queue.Queue()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"open-aula-f75-mqtt-{base}")
     if args.username:
         client.username_pw_set(args.username, os.environ.get("MQTT_PASSWORD"))  # env only: argv is visible in ps
+    if tls:
+        client.tls_set(ca_certs=args.ca_file)  # verifies the certificate and the host name; None = system CAs
     client.will_set(f"{base}/availability", "offline", retain=True)
 
     def on_connect(c, userdata, flags, reason, properties):
@@ -171,7 +180,7 @@ def main() -> None:
 
     client.on_connect = on_connect
     client.on_message = on_message
-    client.connect(args.host, args.port)
+    client.connect(args.host, port)
     client.loop_start()  # paho's own thread; the keyboard is used only from this one
     try:
         while True:

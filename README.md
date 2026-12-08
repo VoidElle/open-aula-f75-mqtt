@@ -40,8 +40,10 @@ open-aula-f75-mqtt
 | Option | Environment | Default |
 |---|---|---|
 | `--host` | `MQTT_HOST` | `localhost` |
-| `--port` | `MQTT_PORT` | `1883` |
+| `--port` | `MQTT_PORT` | `1883`, or `8883` with TLS |
 | `--username` | `MQTT_USERNAME` | none |
+| `--tls` | `MQTT_TLS=1` | off: connect with TLS, verifying the broker's certificate and host name against the system CAs |
+| `--ca-file` | `MQTT_CA_FILE` | none: the CA that signed the broker's certificate, for a self-signed broker; implies `--tls` |
 | | `MQTT_PASSWORD` | none (environment only, so it does not show in the process list) |
 | `--node-id` | | `aula_f75`: device id in Home Assistant and base topic |
 | `--interval` | | `60` seconds |
@@ -52,7 +54,7 @@ Topics: `<node-id>/state` (JSON, retained), `<node-id>/availability` (`online`/`
 ## Limitations
 
 - **Bluetooth is slow:** the whole settings block is read once at connection (seconds to minutes), then only the fast status every interval. Win key lock, sleep timer, brightness and speed changed from the keyboard itself show up only after a reconnect. Each write takes 13–72 s.
-- **No TLS** for the MQTT connection yet.
+- **TLS without client certificates:** the broker is verified, the bridge logs in with username and password only. Without `--tls` the password travels in clear text.
 - Not yet tested end to end with a broker and Home Assistant.
 
 ## License
