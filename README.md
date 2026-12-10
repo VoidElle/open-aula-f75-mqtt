@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./assets/banner.png" alt="Open AULA F75 MQTT: Home Assistant bridge for lighting, settings and battery, over MQTT" width="100%">
+  <img src="./assets/banner.png" alt="Open AULA F75 MQTT: MQTT bridge for lighting, settings and battery" width="100%">
   <br><br>
   <a href="#compatibility-"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
   <a href="#compatibility-"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
@@ -15,7 +15,9 @@
 
 > **Disclaimer:** this is an unofficial, community-developed project. It is not affiliated with, endorsed by, or supported by AULA or Epomaker. All product names and trademarks are the property of their respective owners. Use at your own risk.
 
-Home Assistant bridge for the **AULA F75** keyboard. A small service runs on the computer the keyboard is connected to (USB, 2.4G dongle or Bluetooth), talks to it with [open-aula-f75-api](https://github.com/VoidElle/open-aula-f75-api) and publishes it through [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery). Home Assistant needs no custom integration: only the MQTT integration and a broker, such as the Mosquitto add-on.
+MQTT bridge for the **AULA F75** keyboard. A small service runs on the computer the keyboard is connected to (USB, 2.4G dongle or Bluetooth), talks to it with [open-aula-f75-api](https://github.com/VoidElle/open-aula-f75-api) and exposes its lighting, settings and battery over MQTT: plain JSON state topics and command topics, so it should work with any broker and any platform or client that speaks MQTT.
+
+**Home Assistant** is the example used throughout this README: the bridge also publishes [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) configs, so there the keyboard shows up on its own, with no custom integration, only the MQTT integration and a broker such as the Mosquitto add-on. Elsewhere, use the [topics](#topics-) directly; the discovery configs are retained messages that other platforms can ignore.
 
 ## Entities ✨
 
@@ -82,7 +84,7 @@ export MQTT_HOST=homeassistant.local MQTT_USERNAME=aula MQTT_PASSWORD=...
 open-aula-f75-mqtt --tls
 ```
 
-The keyboard appears in Home Assistant as the **AULA F75** device, under Settings, Devices & services, MQTT.
+In Home Assistant, the keyboard appears as the **AULA F75** device, under Settings, Devices & services, MQTT.
 
 | Option | Environment | Default |
 |---|---|---|
@@ -92,7 +94,7 @@ The keyboard appears in Home Assistant as the **AULA F75** device, under Setting
 | | `MQTT_PASSWORD` | none: environment only, so it does not show in the process list |
 | `--tls` | `MQTT_TLS=1` | off: connect with TLS, verifying the broker's certificate and host name against the system CAs |
 | `--ca-file` | `MQTT_CA_FILE` | none: the CA that signed the broker's certificate, for a self-signed broker; implies `--tls` |
-| `--node-id` | | `aula_f75`: device id in Home Assistant and base topic |
+| `--node-id` | | `aula_f75`: base topic, and device id in Home Assistant |
 | `--interval` | | `60` seconds between reads |
 | `-v` | | debug logging |
 
@@ -145,7 +147,7 @@ To update the bridge: `~/.venvs/aula-f75/bin/pip install --force-reinstall --no-
 | `<node-id>/state` | Every entity's value, as JSON, retained |
 | `<node-id>/light/state` | The light's JSON state, retained |
 | `<node-id>/availability` | `online` or `offline`, retained, also the MQTT last will |
-| `<node-id>/<entity>/set` | Commands from Home Assistant |
+| `<node-id>/<entity>/set` | Commands: the same values the state shows, the light as JSON (`{"state": "ON", "color": {"r": 255, "g": 0, "b": 0}, "brightness": 7}`) |
 | `homeassistant/<component>/<node-id>/<entity>/config` | Discovery configs, retained |
 
 ### Tests ✅
@@ -162,7 +164,7 @@ python -m pytest
 
 Contributions are welcome.
 
-- 🐛 **Report bugs** via [GitHub Issues](https://github.com/VoidElle/open-aula-f75-mqtt/issues), with the connection (USB, 2.4G or Bluetooth), the Home Assistant and broker versions, and the bridge's output with `-v`.
+- 🐛 **Report bugs** via [GitHub Issues](https://github.com/VoidElle/open-aula-f75-mqtt/issues), with the connection (USB, 2.4G or Bluetooth), the broker and platform (such as Home Assistant) with their versions, and the bridge's output with `-v`.
 - 🧪 **Test other setups:** the 2.4G dongle, Bluetooth, Windows, Linux. Open an issue saying what worked and what did not.
 - 🔧 **Submit PRs** via [GitHub Pull requests](https://github.com/VoidElle/open-aula-f75-mqtt/pulls). Run `ruff check .` and `python -m pytest` first; new behavior needs a test.
 - ⌨️ **Keyboard protocol issues** belong to [open-aula-f75-api](https://github.com/VoidElle/open-aula-f75-api/issues).
