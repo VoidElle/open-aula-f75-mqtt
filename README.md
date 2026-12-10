@@ -21,7 +21,7 @@ Home Assistant bridge for the **AULA F75** keyboard. A small service runs on the
 
 | Entity | Type | What it does |
 |---|---|---|
-| 💡 Light | light | The whole keyboard in one color, with RGB and brightness from 1 to 9. On is the "always on" effect with its own color, off is the off effect. Any other effect shows as off. On without a color uses the last one |
+| 💡 Light | light | The whole keyboard in one color, with RGB and brightness from 1 to 9. On is the "always on" effect with its own color, off is the off effect. Any other effect, and "always on" in its built-in colors, shows as off. On without a color uses the last one |
 | 🌈 Light effect | select | The 14 effects of the official driver, off and custom (per key) |
 | 🔆 Effect brightness, Effect speed | number | Of the current effect: brightness 0 to 9, speed 1 to 4. Empty for off and custom |
 | 🔋 Battery | sensor | Battery level in % |
@@ -38,7 +38,7 @@ The keyboard is read every `--interval` seconds (60 by default) and after every 
 | Every entity's read and write, on an AULA F75 over USB, macOS 27.2, Python 3.13 | Works, each change read back and restored |
 | TLS against a local test server, with the right and a wrong CA | Connects; refuses the wrong CA |
 | 2.4G dongle and Bluetooth | Not run through the bridge; the library supports both |
-| End to end with a broker and Home Assistant | Not yet tested |
+| End to end over USB on macOS, Python 3.15, with the Mosquitto add-on and Home Assistant, run by launchd at login | Works |
 
 **Windows and Linux: untested.** The bridge is plain Python on top of the library, which uses hidapi. If you try it, please open an issue.
 
@@ -47,6 +47,7 @@ The keyboard is read every `--interval` seconds (60 by default) and after every 
 - **Bluetooth is slow:** the whole settings block is read once at connection (seconds to minutes), then only the fast status every interval. Win key lock, sleep timer, brightness and speed changed from the keyboard itself show up only after a reconnect. Each write takes 13 to 72 s.
 - **Brightness 0 of the light is out of reach:** Home Assistant reads brightness 0 as off, so the light goes from 1 to 9. The keyboard's minimum, 0, is still available from the Effect brightness entity.
 - **Turning the light off stops any effect:** off is the off effect, also when another effect such as rainbow is shown.
+- **Every light write blinks the keyboard:** the keyboard turns its lights off for about a second on each write. The bridge reads first and writes only what changes, so a light command that repeats the shown color and brightness (Adaptive Lighting sends one every cycle) writes nothing, and a brightness change alone is one write. A real color change still blinks.
 - **TLS without client certificates:** the broker is verified, the bridge logs in with username and password only. Without `--tls` the password travels in clear text.
 
 ## Installation 📦
@@ -58,7 +59,21 @@ pip install git+https://github.com/VoidElle/open-aula-f75-mqtt
 Python 3.10 or later. It installs [open-aula-f75-api](https://pypi.org/project/open-aula-f75-api/) 0.2.0 from PyPI, the version it is tested with: a new library release is adopted by a new release of the bridge. On Linux, add the udev rule from the library's [installation guide](https://github.com/VoidElle/open-aula-f75-api/blob/main/docs/installation.md).
 
 > [!IMPORTANT]
-> **macOS:** the Python binary that runs the bridge needs the Input Monitoring permission (System Settings, Privacy & Security, Input Monitoring). Without it, the bridge logs `found the keyboard but could not open it`. The permission is per binary: another Python, such as a different venv base or `uv run`, needs it again.
+> **macOS:** the Python binary that runs the bridge needs two permissions, in System Settings, Privacy & Security:
+> - **Input Monitoring**, to open the keyboard. Without it, the bridge logs `found the keyboard but could not open it`.
+> - **Local Network**, to reach a broker on your network when the bridge runs outside a terminal (such as [at login](#run-at-login-macos-)). Without it, the connection fails with `OSError: [Errno 65] No route to host`. Python shows up in the list after the first failed attempt.
+>
+> Run from a terminal, macOS checks the terminal app's permissions instead, so a bridge that works there can still fail at login. The permissions are per binary: another Python, such as a different venv base or `uv run`, needs them again. The list wants the real binary, not the venv's link: `open -R "$(readlink -f ~/.venvs/aula-f75/bin/python)"` shows it in Finder, to drag into the list.
+
+### Broker 🔐
+
+With the Mosquitto add-on, give the bridge its own login: in Settings, Apps, Mosquitto broker, Configuration, add it under Logins, then save and restart the add-on.
+
+```yaml
+logins:
+  - username: aula
+    password: <a password of its own>
+```
 
 ## Usage 🚀
 
@@ -80,6 +95,48 @@ The keyboard appears in Home Assistant as the **AULA F75** device, under Setting
 | `--node-id` | | `aula_f75`: device id in Home Assistant and base topic |
 | `--interval` | | `60` seconds between reads |
 | `-v` | | debug logging |
+
+### Run at login (macOS) 🔁
+
+A LaunchAgent starts the bridge at login and restarts it if it stops. With the bridge in a venv at `~/.venvs/aula-f75`:
+
+```sh
+read -s PW   # the MQTT password
+PLIST=~/Library/LaunchAgents/com.voidelle.aula-f75-mqtt.plist
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.voidelle.aula-f75-mqtt</string>
+  <key>ProgramArguments</key><array>
+    <string>$HOME/.venvs/aula-f75/bin/open-aula-f75-mqtt</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>MQTT_HOST</key><string>homeassistant.local</string>
+    <key>MQTT_USERNAME</key><string>aula</string>
+    <key>MQTT_PASSWORD</key><string>$PW</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/aula-f75-mqtt.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/aula-f75-mqtt.log</string>
+</dict></plist>
+EOF
+chmod 600 "$PLIST"; unset PW   # the password is in the file: readable by you only
+launchctl bootstrap gui/$(id -u) "$PLIST"
+```
+
+The password must not contain `&` or `<`, which would break the XML. The log is in `~/Library/Logs/aula-f75-mqtt.log`. Stop the terminal copy first: two bridges with the same `--node-id` push each other off the broker.
+
+| To | Run |
+|---|---|
+| Restart, such as after an update | `launchctl kickstart -k gui/$(id -u)/com.voidelle.aula-f75-mqtt` |
+| Stop until the next login | `launchctl bootout gui/$(id -u)/com.voidelle.aula-f75-mqtt` |
+| Keep it from starting at login | `launchctl disable gui/$(id -u)/com.voidelle.aula-f75-mqtt` |
+| Load it again | `launchctl enable gui/$(id -u)/com.voidelle.aula-f75-mqtt`, then the `bootstrap` above |
+
+To update the bridge: `~/.venvs/aula-f75/bin/pip install --force-reinstall --no-deps git+https://github.com/VoidElle/open-aula-f75-mqtt`, then restart it.
 
 ### Topics 📡
 
