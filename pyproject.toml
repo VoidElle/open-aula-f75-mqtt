@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "open-aula-f75-mqtt"
 version = "0.1.0"
-description = "Expose AULA F75 keyboard lighting, settings and battery to Home Assistant over MQTT"
+description = "MQTT bridge for the AULA F75 keyboard: lighting, settings and battery, with Home Assistant discovery"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
