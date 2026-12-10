@@ -143,8 +143,19 @@ def apply(kb, key: str, payload: str) -> dict:
             kb.set_light_effect(0)
             return {"light": light_state(None), "light_effect": aula.EFFECTS[0]}
         color = command.get("color")
-        rgb = (color["r"], color["g"], color["b"]) if color else kb.get_effect_color(1)  # on alone: last color
         brightness = command.get("brightness")
+        rgb = (color["r"], color["g"], color["b"]) if color else None
+        # Every write makes the keyboard's lights go dark for about a second, and tools such as Adaptive Lighting
+        # resend the same light every minute: write only what changes. Reads do not blink.
+        shown = kb.color()  # None unless the keyboard shows one color
+        if shown is not None and rgb in (None, shown):
+            current = kb.settings().effects[1].brightness
+            if brightness is None or brightness == current:
+                log.debug("light already %s at brightness %s: nothing to write", shown, current)
+                return {"light": light_state(shown, current), "light_effect": aula.EFFECTS[1]}
+            kb.set_effect_brightness(1, brightness)  # one write, the color table stays as it is
+            return {"light": light_state(shown, brightness), "light_effect": aula.EFFECTS[1]}
+        rgb = rgb or kb.get_effect_color(1)  # on alone: last color
         kb.set_color(rgb, brightness)
         return {"light": light_state(tuple(rgb), brightness), "light_effect": aula.EFFECTS[1]}
     raise KeyError(key)

@@ -99,3 +99,19 @@ def test_apply_light():
         with pytest.raises((ValueError, KeyError)):
             apply(kb, "light", payload)
     assert len(kb.calls) == 3
+
+
+def test_apply_light_writes_only_changes():
+    kb = FakeKeyboard()
+    kb.effect = 1  # one color shown: (1, 2, 3) at brightness 5
+    same = '{"state": "ON", "color": {"r": 1, "g": 2, "b": 3}, "brightness": 5}'
+    assert apply(kb, "light", same)["light"] == {"state": "ON", "color_mode": "rgb",
+                                                 "color": {"r": 1, "g": 2, "b": 3}, "brightness": 5}
+    apply(kb, "light", '{"state": "ON", "color": {"r": 1, "g": 2, "b": 3}}')
+    apply(kb, "light", '{"state": "ON"}')
+    assert kb.calls == []  # what the keyboard already shows: no write, so no blink
+    assert apply(kb, "light", '{"state": "ON", "brightness": 8}')["light"]["brightness"] == 8
+    apply(kb, "light", '{"state": "ON", "color": {"r": 1, "g": 2, "b": 3}, "brightness": 2}')
+    apply(kb, "light", '{"state": "ON", "color": {"r": 9, "g": 2, "b": 3}, "brightness": 5}')
+    assert kb.calls == [("set_effect_brightness", 1, 8), ("set_effect_brightness", 1, 2),
+                        ("set_color", (9, 2, 3), 5)]
