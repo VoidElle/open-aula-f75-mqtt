@@ -117,6 +117,20 @@ def test_apply_light_writes_only_changes():
                         ("set_color", (9, 2, 3), 5)]
 
 
+
+def test_apply_light_color_tolerance():
+    kb = FakeKeyboard()
+    kb.effect = 1  # one color shown: (1, 2, 3) at brightness 5
+    near = '{"state": "ON", "color": {"r": 9, "g": 0, "b": 3}}'  # 8 and 2 away
+    assert apply(kb, "light", near, tolerance=8)["light"]["color"] == {"r": 1, "g": 2, "b": 3}  # reports the shown
+    assert kb.calls == []
+    apply(kb, "light", '{"state": "ON", "color": {"r": 10, "g": 2, "b": 3}}', tolerance=8)  # 9 away: written
+    apply(kb, "light", '{"state": "ON", "color": {"r": 9, "g": 0, "b": 3}, "brightness": 7}', tolerance=8)
+    apply(kb, "light", near)  # tolerance 0: every change is written
+    assert kb.calls == [("set_color", (10, 2, 3), None), ("set_effect_brightness", 1, 7),
+                        ("set_color", (9, 0, 3), None)]
+
+
 def test_queue_command():
     pending = {}
     queue_command(pending, "win_lock", "ON")

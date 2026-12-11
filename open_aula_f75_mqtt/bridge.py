@@ -216,9 +216,10 @@ def read_state(kb, full: bool) -> dict:
     return state
 
 
-def apply(kb, key: str, payload: str) -> dict:
+def apply(kb, key: str, payload: str, tolerance: int = 0) -> dict:
     """Runs one Home Assistant command on the keyboard and returns the state it changed.
-    Raises ValueError or KeyError for a payload the keyboard does not accept, before anything is written."""
+    Raises ValueError or KeyError for a payload the keyboard does not accept, before anything is written.
+    A light color within `tolerance` of the shown one on every channel counts as the same color."""
     if key in SWITCHES:
         if payload not in ("ON", "OFF"):
             raise ValueError(f"expected ON or OFF, got {payload!r}")
@@ -250,7 +251,7 @@ def apply(kb, key: str, payload: str) -> dict:
         # Every write makes the keyboard's lights go dark for about a second, and tools such as Adaptive Lighting
         # resend the same light every minute: write only what changes. Reads do not blink.
         shown = kb.color()  # None unless the keyboard shows one color
-        if shown is not None and rgb in (None, shown):
+        if shown is not None and (rgb is None or all(abs(a - b) <= tolerance for a, b in zip(rgb, shown, strict=True))):
             current = kb.settings().effects[1].brightness
             if brightness is None or brightness == current:
                 log.debug("light already %s at brightness %s: nothing to write", shown, current)
@@ -263,7 +264,8 @@ def apply(kb, key: str, payload: str) -> dict:
     raise KeyError(key)
 
 
-def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: float, idle: float) -> None:
+def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: float, idle: float,
+          tolerance: int = 0) -> None:
     """Publishes the keyboard's state every `interval` seconds and runs the commands in between. Every write stops the
     keyboard for about a second, so commands wait until no key was pressed for `idle` seconds. Returns only by
     raising AulaError when the keyboard stops answering."""
@@ -288,7 +290,7 @@ def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: f
                 if typed is None or typed >= idle:
                     for key, payload in pending.items():
                         try:
-                            state.update(apply(kb, key, payload))
+                            state.update(apply(kb, key, payload, tolerance))
                         except (ValueError, KeyError) as e:
                             log.warning("ignored %s = %r: %s", key, payload, e)
                     pending.clear()
@@ -318,6 +320,11 @@ def main() -> None:
     p.add_argument("--username", default=os.environ.get("MQTT_USERNAME"), help="env MQTT_USERNAME")
     p.add_argument("--node-id", default="aula_f75", help="device id in Home Assistant and base topic")
     p.add_argument("--interval", type=float, default=60, help="seconds between state reads")
+    p.add_argument("--color-tolerance", type=int, choices=range(256), metavar="0-255",
+                   default=int(os.environ.get("AULA_COLOR_TOLERANCE", "8")),
+                   help="a light color within this much of the shown one on every channel is not written, so small "
+                        "steps such as Adaptive Lighting's add up first; 0 writes every change "
+                        "(env AULA_COLOR_TOLERANCE)")
     p.add_argument("--idle", type=float, default=float(os.environ.get("AULA_IDLE", "5")),
                    help="seconds without a key press before a command is written, since a write stops the keyboard "
                         "for about a second; 0 writes at once (env AULA_IDLE)")
@@ -355,7 +362,7 @@ def main() -> None:
         while True:
             try:
                 with aula.connect() as kb:
-                    serve(kb, client, commands, base, args.interval, args.idle)
+                    serve(kb, client, commands, base, args.interval, args.idle, args.color_tolerance)
             except aula.AulaError as e:
                 log.info("keyboard unavailable (%s), retrying in %d s", e, RETRY_SECONDS)
                 client.publish(f"{base}/availability", "offline", retain=True)
