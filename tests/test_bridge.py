@@ -3,7 +3,7 @@ import json
 import open_aula_f75_api as aula
 import pytest
 
-from open_aula_f75_mqtt.bridge import SLEEP_BY_LABEL, apply, discovery, read_state, sleep_label
+from open_aula_f75_mqtt.bridge import SLEEP_BY_LABEL, apply, discovery, queue_command, read_state, sleep_label
 
 
 class FakeKeyboard:
@@ -115,3 +115,88 @@ def test_apply_light_writes_only_changes():
     apply(kb, "light", '{"state": "ON", "color": {"r": 9, "g": 2, "b": 3}, "brightness": 5}')
     assert kb.calls == [("set_effect_brightness", 1, 8), ("set_effect_brightness", 1, 2),
                         ("set_color", (9, 2, 3), 5)]
+
+
+def test_queue_command():
+    pending = {}
+    queue_command(pending, "win_lock", "ON")
+    queue_command(pending, "light", '{"state": "ON", "color": {"r": 1, "g": 2, "b": 3}}')
+    queue_command(pending, "win_lock", "OFF")  # the last one wins, in the order it arrived
+    queue_command(pending, "light", '{"state": "ON", "brightness": 4}')  # merges: keeps the color
+    assert list(pending) == ["win_lock", "light"] and pending["win_lock"] == "OFF"
+    assert json.loads(pending["light"]) == {"state": "ON", "color": {"r": 1, "g": 2, "b": 3}, "brightness": 4}
+    queue_command(pending, "light", '{"state": "OFF"}')
+    assert json.loads(pending["light"]) == {"state": "OFF"}
+    queue_command(pending, "light", "not json")  # kept as it is, refused by apply() later
+    assert pending["light"] == "not json"
+
+
+def test_serve_waits_for_typing_to_stop(monkeypatch):
+    import queue
+
+    from open_aula_f75_mqtt import bridge
+
+    typed = iter([0.5, 1.0, 9.0])  # seconds since the last key: typing, typing, idle
+    monkeypatch.setattr(bridge, "seconds_since_typing", lambda: next(typed, 9.0))
+
+    class Client:
+        def publish(self, topic, payload, retain=False):
+            pass
+
+    class Keyboard(FakeKeyboard):
+        reads = 0
+
+        def info(self):
+            self.reads += 1
+            if self.reads > 6:
+                raise aula.AulaError("stop the test")  # serve() returns only by raising
+            return super().info()
+
+    kb, commands = Keyboard(), queue.Queue()
+    commands.put(("win_lock", "ON"))
+    commands.put(("win_lock", "OFF"))
+    with pytest.raises(aula.AulaError):
+        bridge.serve(kb, Client(), commands, "aula_f75", interval=0.3, idle=2)
+    assert kb.calls == [("set_win_lock", False)]  # written once, after typing stopped, only the last command
+
+
+def press(kind=1, code=30, value=1):
+    from open_aula_f75_mqtt.bridge import _EVENT
+
+    return _EVENT.pack(0, 0, kind, code, value)
+
+
+def test_key_pressed():
+    from open_aula_f75_mqtt.bridge import key_pressed
+
+    sync = press(kind=0, code=0, value=0)
+    assert key_pressed(sync + press())  # key A down, after a sync event
+    assert key_pressed(press(value=2))  # auto-repeat
+    assert not key_pressed(press(value=0))  # release
+    assert not key_pressed(press(code=0x110))  # left mouse button
+    assert not key_pressed(press(kind=2, code=0, value=5) + sync)  # mouse motion
+
+
+def test_key_watch_reads_devices(monkeypatch, tmp_path):
+    import os
+    import time
+
+    from open_aula_f75_mqtt import bridge
+
+    fifo = tmp_path / "event0"
+    os.mkfifo(fifo)
+    monkeypatch.setattr(bridge.glob, "glob", lambda pattern: [str(fifo)])
+    watch = bridge._KeyWatch()
+    assert list(watch.fds) == [str(fifo)]
+    watch.start()
+    before = watch.last
+    writer = os.open(fifo, os.O_WRONLY)
+    os.write(writer, press())
+    deadline = time.monotonic() + 2
+    while watch.last == before and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert watch.last > before
+    os.close(writer)  # end of file, like an unplugged device: dropped
+    while watch.fds and time.monotonic() < deadline + 2:
+        time.sleep(0.01)
+    assert not watch.fds

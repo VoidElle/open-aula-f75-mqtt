@@ -1,10 +1,17 @@
 """Bridge between the AULA F75 and Home Assistant: publishes it through MQTT discovery and applies commands."""
 
 import argparse
+import ctypes
+import ctypes.util
+import glob
 import json
 import logging
 import os
 import queue
+import select
+import struct
+import sys
+import threading
 import time
 
 import open_aula_f75_api as aula
@@ -13,6 +20,101 @@ import paho.mqtt.client as mqtt
 log = logging.getLogger("open_aula_f75_mqtt")
 
 RETRY_SECONDS = 10  # wait before reopening the keyboard after it was lost
+
+_EVENT = struct.Struct("llHHi")  # struct input_event: time, type, code, value
+
+def key_pressed(data: bytes) -> bool:
+    """Whether raw /dev/input events hold a key press or repeat (EV_KEY, keyboard codes below the buttons)."""
+    for i in range(0, len(data) - _EVENT.size + 1, _EVENT.size):
+        _, _, kind, code, value = _EVENT.unpack_from(data, i)
+        if kind == 1 and code < 0x100 and value in (1, 2):
+            return True
+    return False
+
+class _KeyWatch(threading.Thread):
+    """Reads every readable /dev/input/event* device and keeps the time of the last key press. Linux has no
+    input-idle API shared by X11, Wayland and the console. Devices plugged in later are picked up."""
+
+    def __init__(self):
+        super().__init__(daemon=True, name="key-watch")
+        self.fds: dict[str, int] = {}
+        self.last = time.monotonic()
+        self.scan()
+
+    def scan(self):
+        for path in glob.glob("/dev/input/event*"):
+            if path not in self.fds:
+                try:
+                    self.fds[path] = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                except OSError:
+                    pass  # not readable: the user is not in the input group
+
+    def run(self):
+        scanned = time.monotonic()
+        while True:
+            by_fd = {fd: path for path, fd in self.fds.items()}
+            for fd in select.select(list(by_fd), [], [], 10)[0]:
+                try:
+                    data = os.read(fd, _EVENT.size * 64)
+                except OSError:  # unplugged
+                    data = b""
+                if not data:  # gone: select would report it ready forever
+                    os.close(fd)
+                    del self.fds[by_fd[fd]]
+                elif key_pressed(data):
+                    self.last = time.monotonic()
+            if time.monotonic() - scanned >= 10:  # new devices, at most every 10 s
+                self.scan()
+                scanned = time.monotonic()
+
+
+if sys.platform == "darwin":
+    _since_event = ctypes.CDLL(ctypes.util.find_library("CoreGraphics")).CGEventSourceSecondsSinceLastEventType
+    _since_event.restype, _since_event.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+
+    def seconds_since_typing() -> float | None:
+        """Seconds since a key was last pressed, on any keyboard."""
+        return _since_event(1, 10)  # kCGEventSourceStateHIDSystemState, kCGEventKeyDown
+
+elif sys.platform == "win32":
+
+    class _LastInputInfo(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint32)]
+
+    def seconds_since_typing() -> float | None:
+        """Seconds since the last input of the session, keyboard or mouse: Windows has no keyboard-only counter."""
+        info = _LastInputInfo(ctypes.sizeof(_LastInputInfo))
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000  # tick count wraps
+
+else:
+    _watch: "_KeyWatch | None" = None
+
+    def seconds_since_typing() -> float | None:
+        """Seconds since a key was last pressed, or None when no input device is readable."""
+        global _watch
+        if _watch is None:
+            _watch = _KeyWatch()
+            if not _watch.fds:
+                log.warning("no readable /dev/input device: commands are written at once (add the user to the "
+                            "input group to wait for typing to stop)")
+            _watch.start()
+        return time.monotonic() - _watch.last if _watch.fds else None
+
+
+def queue_command(pending: dict[str, str], key: str, payload: str) -> None:
+    """Keeps the last command of each entity until the keyboard can be written. Two light commands that both turn it
+    on merge, so a brightness sent after a color keeps the color."""
+    if key == "light" and key in pending:
+        try:
+            old, new = json.loads(pending[key]), json.loads(payload)
+        except ValueError:
+            old = new = None
+        if isinstance(old, dict) and isinstance(new, dict) and old.get("state") == new.get("state") == "ON":
+            payload = json.dumps({**old, **new})
+    pending.pop(key, None)
+    pending[key] = payload  # applied in the order they last arrived
 
 
 def sleep_label(seconds: int) -> str:
@@ -161,8 +263,9 @@ def apply(kb, key: str, payload: str) -> dict:
     raise KeyError(key)
 
 
-def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: float) -> None:
-    """Publishes the keyboard's state every `interval` seconds and runs the commands in between. Returns only by
+def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: float, idle: float) -> None:
+    """Publishes the keyboard's state every `interval` seconds and runs the commands in between. Every write stops the
+    keyboard for about a second, so commands wait until no key was pressed for `idle` seconds. Returns only by
     raising AulaError when the keyboard stops answering."""
     full = kb.name != "Bluetooth"  # a Bluetooth read of the settings block takes seconds to minutes: read it once
     state = read_state(kb, full=True)
@@ -173,23 +276,33 @@ def serve(kb, client: mqtt.Client, commands: queue.Queue, base: str, interval: f
         if "light" in state:
             client.publish(f"{base}/light/state", json.dumps(state["light"]), retain=True)
 
+    pending: dict[str, str] = {}
     while True:
         publish()
         client.publish(f"{base}/availability", "online", retain=True)  # again after a broker reconnect
         deadline = time.monotonic() + interval
         while (left := deadline - time.monotonic()) > 0:
+            wait = left
+            if pending:
+                typed = seconds_since_typing()
+                if typed is None or typed >= idle:
+                    for key, payload in pending.items():
+                        try:
+                            state.update(apply(kb, key, payload))
+                        except (ValueError, KeyError) as e:
+                            log.warning("ignored %s = %r: %s", key, payload, e)
+                    pending.clear()
+                    if full:
+                        state.update(read_state(kb, full=True))  # a new effect brings its own brightness and speed
+                    publish()
+                    continue
+                wait = min(left, idle - typed)
+                log.debug("typing: %d command(s) wait %.1f s", len(pending), wait)
             try:
-                key, payload = commands.get(timeout=left)
+                key, payload = commands.get(timeout=wait)
             except queue.Empty:
-                break
-            try:
-                state.update(apply(kb, key, payload))
-            except (ValueError, KeyError) as e:
-                log.warning("ignored %s = %r: %s", key, payload, e)
                 continue
-            if full:
-                state.update(read_state(kb, full=True))  # a new effect brings its own brightness and speed
-            publish()
+            queue_command(pending, key, payload)
         state.update(read_state(kb, full))
 
 
@@ -205,6 +318,9 @@ def main() -> None:
     p.add_argument("--username", default=os.environ.get("MQTT_USERNAME"), help="env MQTT_USERNAME")
     p.add_argument("--node-id", default="aula_f75", help="device id in Home Assistant and base topic")
     p.add_argument("--interval", type=float, default=60, help="seconds between state reads")
+    p.add_argument("--idle", type=float, default=float(os.environ.get("AULA_IDLE", "5")),
+                   help="seconds without a key press before a command is written, since a write stops the keyboard "
+                        "for about a second; 0 writes at once (env AULA_IDLE)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(message)s")
@@ -239,7 +355,7 @@ def main() -> None:
         while True:
             try:
                 with aula.connect() as kb:
-                    serve(kb, client, commands, base, args.interval)
+                    serve(kb, client, commands, base, args.interval, args.idle)
             except aula.AulaError as e:
                 log.info("keyboard unavailable (%s), retrying in %d s", e, RETRY_SECONDS)
                 client.publish(f"{base}/availability", "offline", retain=True)
