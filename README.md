@@ -49,7 +49,7 @@ The keyboard is read every `--interval` seconds (60 by default) and after every 
 - **Bluetooth is slow:** the whole settings block is read once at connection (seconds to minutes), then only the fast status every interval. Win key lock, sleep timer, brightness and speed changed from the keyboard itself show up only after a reconnect. Each write takes 13 to 72 s.
 - **Brightness 0 of the light is out of reach:** Home Assistant reads brightness 0 as off, so the light goes from 1 to 9. The keyboard's minimum, 0, is still available from the Effect brightness entity.
 - **Turning the light off stops any effect:** off is the off effect, also when another effect such as rainbow is shown.
-- **Every write stops the keyboard for about a second:** on each write, whatever it changes and even when the data is the same, the keyboard turns its lights off and drops key presses for about a second. So the bridge holds commands until no key was pressed for `--idle` seconds (5 by default, see [Waiting for typing to stop](#waiting-for-typing-to-stop-)), keeps only the last command of each entity, and writes only what changes: a light command that repeats the shown color and brightness, as Adaptive Lighting sends every cycle, writes nothing, and so does a color within `--color-tolerance` of the shown one. While a command waits, Home Assistant shows the old state.
+- **Every write stops the keyboard for about a second:** on each write, whatever it changes and even when the data is the same, the keyboard turns its lights off and drops key presses for about a second. So the bridge holds commands until no key was pressed for `--idle` seconds (5 by default, see [Waiting for typing to stop](#waiting-for-typing-to-stop-)), keeps only the last command of each entity, and writes only what changes: a light command that repeats the shown color and brightness, as Adaptive Lighting sends every cycle, writes nothing, and so does a color within `--color-tolerance` of the shown one. While a command waits, Home Assistant shows the old state. With Adaptive Lighting, a long `interval` in a separate instance for the keyboard's light writes even less often.
 - **TLS without client certificates:** the broker is verified, the bridge logs in with username and password only. Without `--tls` the password travels in clear text.
 
 ## Installation 📦
@@ -119,6 +119,8 @@ cat > "$PLIST" <<EOF
     <key>MQTT_HOST</key><string>homeassistant.local</string>
     <key>MQTT_USERNAME</key><string>aula</string>
     <key>MQTT_PASSWORD</key><string>$PW</string>
+    <key>AULA_IDLE</key><string>10</string>
+    <key>AULA_COLOR_TOLERANCE</key><string>8</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -131,7 +133,7 @@ chmod 600 "$PLIST"; unset PW   # the password is in the file: readable by you on
 launchctl bootstrap gui/$(id -u) "$PLIST"
 ```
 
-The password must not contain `&` or `<`, which would break the XML. The log is in `~/Library/Logs/aula-f75-mqtt.log`. Stop the terminal copy first: two bridges with the same `--node-id` push each other off the broker.
+The password must not contain `&` or `<`, which would break the XML. `AULA_IDLE` and `AULA_COLOR_TOLERANCE` are optional: leave them out for the defaults (5 s, 8). The log is in `~/Library/Logs/aula-f75-mqtt.log`. Stop the terminal copy first: two bridges with the same `--node-id` push each other off the broker.
 
 | To | Run |
 |---|---|
