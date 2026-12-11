@@ -6,7 +6,7 @@
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
   <a href="https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery"><img src="https://img.shields.io/badge/Home%20Assistant-MQTT%20discovery-18BCF2?style=flat-square&logo=homeassistant&logoColor=white" alt="Home Assistant MQTT discovery"></a>
   <a href="#usage-"><img src="https://img.shields.io/badge/MQTT-TLS-660066?style=flat-square&logo=mqtt&logoColor=white" alt="MQTT with TLS"></a>
-  <a href="https://pypi.org/project/open-aula-f75-api/"><img src="https://img.shields.io/badge/open--aula--f75--api-0.2.0-A78BFA?style=flat-square&logo=pypi&logoColor=white" alt="Pinned to open-aula-f75-api 0.2.0"></a>
+  <a href="https://pypi.org/project/open-aula-f75-api/"><img src="https://img.shields.io/badge/open--aula--f75--api-0.3.0-A78BFA?style=flat-square&logo=pypi&logoColor=white" alt="Pinned to open-aula-f75-api 0.3.0"></a>
   <br>
   <a href="https://github.com/VoidElle/open-aula-f75-mqtt/stargazers"><img src="https://img.shields.io/github/stars/VoidElle/open-aula-f75-mqtt?style=flat-square" alt="stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/VoidElle/open-aula-f75-mqtt?style=flat-square" alt="license"></a>
@@ -58,7 +58,7 @@ The keyboard is read every `--interval` seconds (60 by default) and after every 
 pip install git+https://github.com/VoidElle/open-aula-f75-mqtt
 ```
 
-Python 3.10 or later. It installs [open-aula-f75-api](https://pypi.org/project/open-aula-f75-api/) 0.2.0 from PyPI, the version it is tested with: a new library release is adopted by a new release of the bridge. On Linux, add the udev rule from the library's [installation guide](https://github.com/VoidElle/open-aula-f75-api/blob/main/docs/installation.md).
+Python 3.10 or later. It installs [open-aula-f75-api](https://pypi.org/project/open-aula-f75-api/) 0.3.0 from PyPI, the version it is tested with: a new library release is adopted by a new release of the bridge. On Linux, add the udev rule from the library's [installation guide](https://github.com/VoidElle/open-aula-f75-api/blob/main/docs/installation.md).
 
 > [!IMPORTANT]
 > **macOS:** the Python binary that runs the bridge needs two permissions, in System Settings, Privacy & Security:

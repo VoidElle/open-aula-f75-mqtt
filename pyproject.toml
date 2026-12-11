@@ -9,7 +9,7 @@ description = "MQTT bridge for the AULA F75 keyboard: lighting, settings and bat
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["open-aula-f75-api==0.2.0", "paho-mqtt>=2"]  # pinned: tested with 0.2.0; 2: CallbackAPIVersion
+dependencies = ["open-aula-f75-api==0.3.0", "paho-mqtt>=2"]  # pinned: tested with 0.3.0; 2: CallbackAPIVersion
 classifiers = ["Programming Language :: Python :: 3"]
 
 [project.scripts]
